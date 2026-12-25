@@ -15,7 +15,7 @@ const ACTION_DISTANCE = 4;
 const PHASE_SPEED = 1.65;
 const actionGeometry = new THREE.IcosahedronGeometry(0.37, 2);
 
-export function createGame(scene, hud, gaze, audio, seed) {
+export function createGame(scene, hud, gaze, remote, audio, seed) {
   const random = mulberry32(seed);
   const targetGeometry = new THREE.IcosahedronGeometry(RADIUS, 1);
   const action = new THREE.Mesh(actionGeometry, new THREE.MeshLambertMaterial({
@@ -99,6 +99,7 @@ export function createGame(scene, hud, gaze, audio, seed) {
     }
     state = next;
     gaze.reset();
+    remote.hide();
     if (state === 'PLAYING') {
       score = 0;
       simulationTime = 0;
@@ -147,9 +148,19 @@ export function createGame(scene, hud, gaze, audio, seed) {
     hud.update(score, timeLeft);
   }
 
+  function select(dt, head, objects) {
+    const pointer = remote.cast(head, objects);
+    if (pointer) {
+      gaze.reset();
+      return pointer.firing ? pointer.hit : null;
+    }
+    return gaze.update(dt, head, objects);
+  }
+
   function tick(dt, head, active) {
     if (!active || !head.valid) {
       gaze.reset();
+      remote.hide();
       return;
     }
     if (state === 'PLAYING') {
@@ -176,14 +187,14 @@ export function createGame(scene, hud, gaze, audio, seed) {
         particle.mesh.scale.setScalar(Math.max(0, particle.remaining / 0.55));
       }
       hud.update(score, timeLeft);
-      const hit = gaze.update(dt, head, targetMeshes);
-      if (hit) popTarget(targetMeshes.indexOf(hit), head.forward);
+      const hit = select(dt, head, targetMeshes);
+      if (hit) popTarget(targetMeshes.indexOf(hit), remote.forward ?? head.forward);
       return;
     }
 
     action.rotation.y += dt * 0.6;
     action.updateMatrixWorld();
-    if (gaze.update(dt, head, actionMeshes)) setState('PLAYING');
+    if (select(dt, head, actionMeshes)) setState('PLAYING');
   }
 
   setState('IDLE');

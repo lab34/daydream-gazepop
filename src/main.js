@@ -5,6 +5,7 @@ import { createHud } from './game/hud.js';
 import { createGaze } from './game/gaze.js';
 import { createAudio } from './game/audio.js';
 import { createGame } from './game/gameState.js';
+import { createDaydreamRemote } from './game/daydreamRemote.js';
 
 const parameters = new URLSearchParams(location.search);
 const diagnostic = import.meta.env.DEV && parameters.get('dev') === '1';
@@ -21,14 +22,41 @@ const controls = document.getElementById('controls');
 const desktopButton = document.getElementById('desktop');
 const soundCheck = document.getElementById('sound-check');
 const status = document.getElementById('status');
+const remoteButton = document.getElementById('remote');
+const remoteStatus = document.getElementById('remote-status');
 const { renderer, scene, camera, rig, resize } = createScene(container);
 const { xr } = renderer;
 const hud = createHud(scene);
 const gaze = createGaze(scene);
 const audio = createAudio();
+const bluetooth = navigator.bluetooth;
+const remote = createDaydreamRemote(scene, bluetooth, (state, stage, error) => {
+  remoteButton.disabled = state === 'connecting';
+  remoteButton.textContent = state === 'connected'
+    ? 'Déconnecter la télécommande' : 'Connecter la télécommande';
+  const messages = {
+    idle: '',
+    connecting: stage === 'gatt' ? 'Télécommande sélectionnée. Liaison Bluetooth en cours…'
+      : 'Choisissez la télécommande dans Chrome.',
+    connected: {
+      waiting: 'Liaison Bluetooth établie. En attente des mouvements de la télécommande…',
+      streaming: 'Télécommande prête. Clic sur le pavé pour tirer, Home pour recentrer.',
+      silent: 'Télécommande reliée, mais aucun mouvement reçu. Vous pouvez jouer au regard.',
+    }[stage],
+    disconnected: 'Télécommande déconnectée. Vous pouvez jouer au regard.',
+    error: 'Connexion impossible. Réveillez la télécommande et réessayez, ou jouez au regard.',
+  };
+  if (state === 'error' && error.name === 'SecurityError') {
+    remoteStatus.textContent = 'Chrome a refusé l’accès Bluetooth. Vous pouvez jouer au regard.';
+  } else if (state === 'error' && stage === 'gatt') {
+    remoteStatus.textContent = 'Télécommande détectée, mais la liaison Bluetooth a échoué. Réveillez-la et réessayez, ou jouez au regard.';
+  } else {
+    remoteStatus.textContent = messages[state];
+  }
+});
 const seed = import.meta.env.DEV && parameters.has('seed')
   ? Number(parameters.get('seed')) : crypto.getRandomValues(new Uint32Array(1))[0];
-const game = createGame(scene, hud, gaze, audio, seed);
+const game = createGame(scene, hud, gaze, remote, audio, seed);
 
 xr.setReferenceSpaceType('local');
 const scale = Number(parameters.get('scale'));
@@ -100,6 +128,17 @@ soundCheck.addEventListener('click', () => {
   audio.play('start');
 });
 
+remoteButton.disabled = !bluetooth;
+if (!bluetooth) remoteStatus.textContent = 'Bluetooth Web indisponible. Vous pouvez jouer au regard.';
+remoteButton.addEventListener('click', () => {
+  if (remote.status === 'connected') {
+    remote.disconnect();
+  } else {
+    void remote.connect();
+  }
+});
+window.addEventListener('pagehide', () => remote.disconnect());
+
 if (!diagnostic) {
   const button = VRButton.createButton(renderer);
   if (button instanceof HTMLButtonElement) {
@@ -114,7 +153,7 @@ if (!diagnostic) {
     }
     new MutationObserver(translateButton).observe(button, { childList: true });
     button.addEventListener('click', audio.unlock, { capture: true });
-    controls.prepend(button);
+    remoteButton.after(button);
   } else {
     status.textContent = 'VR immersive indisponible sur cet appareil';
   }
@@ -146,6 +185,7 @@ xr.addEventListener('sessionstart', () => {
   controls.hidden = true;
   game.setState('IDLE');
   recenter.identity();
+  remote.recenter();
   centered = false;
   timer.reset();
   previousXrTimestamp = undefined;
@@ -162,6 +202,7 @@ xr.addEventListener('sessionend', () => {
   timer.reset();
   game.setState('IDLE');
   gaze.reset();
+  remote.recenter();
   controls.hidden = diagnostic;
   desktopButton.hidden = false;
   desktopActive = false;
@@ -209,7 +250,7 @@ function readPose(frame) {
 }
 
 function draw() {
-  gaze.draw(head, desktopActive || diagnostic || xr.isPresenting);
+  gaze.draw(head, !remote.forward && (desktopActive || diagnostic || xr.isPresenting));
   renderer.render(scene, camera);
   frameCount++;
   if (import.meta.env.DEV && frameCount % 60 === 1) glError ||= gl.getError();
@@ -231,7 +272,7 @@ renderer.setAnimationLoop((timestamp, frame) => {
 if (import.meta.env.DEV) {
   const { installDebug } = await import('./dev/debug.js');
   installDebug({
-    renderer, mock, game, gaze, head, setAngles, readPose, draw,
+    renderer, mock, game, gaze, remote, head, setAngles, readPose, draw,
     getFrameInfo: () => ({ frameCount, xrViews, trackingReady: head.valid, webglError: gl.isContextLost() || shaderError || glError || false }),
     startFrameSample() { xrFrameTimes.length = 0; trackingFrames = true; },
     getFrameSample: () => [...xrFrameTimes],

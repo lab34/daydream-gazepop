@@ -49,8 +49,9 @@ body { margin: 0; overflow: hidden; }
 }
 
 #controls button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+#controls button:disabled { opacity: 0.6 !important; cursor: default; }
 
-#status {
+#controls [role="status"] {
   flex: 0 0 100%;
   margin: 0;
   color: #d3ede6;
@@ -59,4 +60,4 @@ body { margin: 0; overflow: hidden; }
   font-size: 13px;
 }
 
-#status:empty { display: none; }
+#controls [role="status"]:empty { display: none; }

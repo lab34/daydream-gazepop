@@ -8,7 +8,7 @@ Démontrer de bout en bout la faisabilité du workflow de développement assist�
 2. Donner à l'agent IA un retour visuel fiable et déterministe sur macOS (captures PNG automatisées + émulation WebXR via IWER).
 3. Valider le jeu en stéréoscopie réelle sur le **Pixel 3** via `adb reverse` (sans HTTPS ni déploiement serveur).
 
-**Hors périmètre (phase ultérieure)** : conteneur Docker/homelab, certificat TLS, PWA / Service Worker, plateforme Daydream historique et télécommande Daydream, assets externes (modèles 3D, images, polices, CDN), frameworks UI (React, Vue, etc.).
+**Hors périmètre (phase ultérieure)** : conteneur Docker/homelab, certificat TLS, PWA / Service Worker, plateforme Daydream historique, assets externes (modèles 3D, images, polices, CDN), frameworks UI (React, Vue, etc.).
 
 ---
 
@@ -19,11 +19,12 @@ Un jeu de tir au regard strictement **3DoF** conçu pour rester trivial à coder
 * **Caméra** : tête centrée à `(0, 1.6, 0)` dans la scène. En VR, utiliser un espace de référence `local` et orienter la tête avec la pose WebXR, en conservant les projections et l'écart des yeux fournis par Chrome. Aligner l’avant de la scène à la première pose orientée près de l’horizon. En diagnostic, piloter la caméra avec yaw/pitch en ordre `'YXZ'`.
 * **Décor minimaliste** : fond sobre dégradé ou uni sombre (ex. `#0f172a`), sol mat avec grille spatiale procédurale (`GridHelper` ou texture canvas), 1 `HemisphereLight` + 1 `DirectionalLight`. **Aucune ombre dynamique ni post-traitement.**
 * **Cibles** : **5 cibles** simultanées (`IcosahedronGeometry` low-poly, rayon `0,45 m`, `MeshLambertMaterial` aux couleurs contrastées) réparties dans le secteur avant (azimut de `-69°` à `+69°` par rapport au cap initial, élévation nominale de `0°` à `+30°`, distance `4,0 m` à `6,0 m`, sans chevauchement angulaire). Le cap du secteur reste fixe aux réapparitions et aux relances. Une cible est visible droit devant au début de la manche. Les nouvelles positions restent distinctes et hors de l’axe immédiat du regard. Légère oscillation verticale sinusoïdale.
-* **Interaction unique (regard / *gaze*)** :
+* **Interaction par défaut (regard / *gaze*)** :
   * Un réticule central (point + anneau de progression `RingGeometry`) est ancré devant la tête au centre des deux yeux. Ajuster sa profondeur pour limiter l’écart de mise au point avec les cibles.
   * Un `Raycaster` part du centre de la tête, avec la pose de la frame courante. Utiliser le même rayon en diagnostic et en VR.
   * Maintenir le regard sur une cible pendant **`0,6 s`** remplit l'anneau de `0 %` à `100 %`, puis détruit la cible : `+1` point, éclatement de 8–10 petits cubes recyclés, éclatement sonore synthétisé via Web Audio API, réapparition immédiate d'une nouvelle cible ailleurs.
   * Quitter la cible ou perdre la pose avant `0,6 s` réinitialise l’anneau. Suspendre la simulation si la page ou la session est masquée.
+* **Télécommande Daydream en option** — connexion Web Bluetooth depuis le bouton d’accueil, via le sélecteur Chrome. Les notifications GATT de 20 octets donnent une orientation 3DoF. Le laser utilise une position de main estimée. Le clic du pavé sélectionne ou tire, Home recentre le cap sur celui du casque. Le regard reprend si le flux Bluetooth s’arrête. [Protocole de la télécommande](https://github.com/krnelpan1c/Daydream-Controller-SteamVR/blob/main/Daydream_Controller_Protocol_Report.txt)
 * **Machine à états (3 états)** :
   * `IDLE` : titre `GAZE POP` en `CanvasTexture` + cible sphérique « JOUER » devant le joueur (`z = -4 m`, `y = 1.15 m`) pour laisser le temps d’insérer le téléphone activable par `0,6 s` de regard.
   * `PLAYING` : manche de **`30 s`**. HUD flottant minimaliste en `CanvasTexture` (score + temps restant) placé face au joueur (`z = -5 m`, `y = 2.6 m`). Le HUD sert de repère fixe et se consulte en regardant de nouveau vers l’avant. Aucun HUD en DOM HTML pendant la session VR.
@@ -90,6 +91,7 @@ daydream-game1/
 │   │   ├── gameState.js      # États IDLE/PLAYING/GAME_OVER, spawn cibles, score, timer, particules
 │   │   ├── gaze.js           # Réticule, anneau de progression, raycast 3DoF
 │   │   ├── hud.js            # Panneaux CanvasTexture (titre, score, chronomètre, fin)
+│   │   ├── daydreamRemote.js # GATT, décodeur de trames BLE et pointeur laser
 │   │   └── audio.js          # Effets sonores synthétisés avec Web Audio API
 │   └── dev/
 │       ├── debug.js          # Paramètres URL et API window.__vrDebug (dev uniquement)
@@ -125,6 +127,7 @@ En mode développement (`import.meta.env.DEV`), l'application doit lire les para
 * `setState(state)` : force `IDLE`, `PLAYING` ou `GAME_OVER`.
 * `step(dtSeconds)` : avance la simulation (oscillations, progression du regard, particules, chronomètre) de façon déterministe et force un rendu.
 * `popTarget(index)` : déclenche immédiatement l'éclatement d'une cible.
+* `feedDaydreamReport(bytes)` injecte une trame simulée. `disconnectDaydream()` réactive le regard.
 * `getSnapshot()` : retourne `{ state, score, timeLeft, gazeProgress, targetCount, isPresenting, targetPositions, webglError, frameCount }`.
 
 ### Comportement attendu de `scripts/verify-render.mjs` (`npm run verify`)
@@ -138,14 +141,15 @@ En mode développement (`import.meta.env.DEV`), l'application doit lire les para
    * contexte WebGL absent ou perdu (`gl.isContextLost()`) ;
    * erreur de compilation/link de shader GLSL ;
    * capture PNG quasi uniforme (écran noir/blanc ou canvas vide).
-4. Génère **6 captures reproductibles** dans `artifacts/` (en attendant au moins 2 frames rendues avant chaque capture) :
+4. Génère **7 captures reproductibles** dans `artifacts/` (en attendant au moins 2 frames rendues avant chaque capture) :
    * `01-idle-front.png` (`?dev=1&state=idle&seed=42&freeze=1`, yaw `0°`, pitch `0°`) ;
    * `02-playing-front.png` (`?dev=1&state=playing&seed=42&freeze=1`, yaw `0°`, pitch `5°`) ;
    * `03-playing-right60.png` (idem avec `yaw=-60`) ;
    * `04-playing-gaze-half.png` (`aimAtTarget(0)` puis `step(0.3)` → anneau de progression visible à ~50 % sur la cible) ;
    * `05-gameover.png` (après `popTarget(0)` puis passage à `GAME_OVER`, score `>= 1`) ;
-   * `06-iwer-xr.png` (`?xr=mock&seed=42`, clic sur le bouton `Enter VR`, assertions `isPresenting === true` et deux vues de dimensions positives avec `xrDevice.stereoEnabled = true`, puis capture et fermeture propre de session).
-5. **Action obligatoire de l'agent** : ouvrir et inspecter visuellement les 6 PNG générés (lisibilité du HUD, centrage du réticule, présence et contraste des cibles, anneau de remplissage visible sur `04`, rendu stéréo/session active sur `06`).
+   * `06-iwer-xr.png` (`?xr=mock&seed=42`, clic sur le bouton `Enter VR`, assertions `isPresenting === true` et deux vues de dimensions positives avec `xrDevice.stereoEnabled = true`, puis capture et fermeture propre de session) ;
+   * `07-daydream-remote.png` pendant la visée sur une cible avec une télécommande simulée.
+5. **Action obligatoire de l'agent** : ouvrir et inspecter visuellement les 7 PNG générés (lisibilité du HUD, centrage du réticule, présence et contraste des cibles, anneau de remplissage visible sur `04`, rendu stéréo/session active sur `06`).
 
 ---
 
@@ -171,7 +175,7 @@ Le script configure le tunnel ADB pour `http://localhost:5173` et le transfert D
 
 * [x] `npm run build` réussit sans erreur ni avertissement bloquant et génère un dossier `dist/` strictement statique.
 * [x] `npm run verify` s'exécute jusqu'au bout avec code de sortie `0`, zéro `console.error`/`pageerror` et contexte WebGL sain.
-* [x] Les 6 captures dans `artifacts/` ont été générées et inspectées visuellement par l'agent.
+* [x] Les captures dans `artifacts/` ont été générées et inspectées visuellement par l'agent.
 * [x] Le build de production se charge depuis le serveur local en bloquant toute requête de l’application vers une autre origine.
 * [x] `scripts/capture-pixel.sh` fonctionne et documente le test sur `http://localhost:5173`.
 * [x] Le jeu termine une manche dans le Daydream View sur le Pixel 3. L’essai couvre le suivi, la visée, le score et la relance. L’utilisateur a confirmé que le rendu lui semblait bon.

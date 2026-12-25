@@ -137,6 +137,77 @@ async function verifyAudio(page) {
   assert(cues[1].duration < cues[0].duration && cues[0].duration < cues[2].duration);
 }
 
+function daydreamPacket({ orientation = [0, 0, 0], buttons = 0 } = {}) {
+  const packet = new Uint8Array(20);
+  orientation.forEach((value, axis) => {
+    const raw = Math.round(value * 4095 / (2 * Math.PI)) & 0x1fff;
+    for (let bit = 0; bit < 13; bit++) {
+      const position = 14 + axis * 13 + bit;
+      packet[position >> 3] |= ((raw >> (12 - bit)) & 1) << (7 - (position & 7));
+    }
+  });
+  packet[18] = buttons;
+  return Array.from(packet);
+}
+
+async function verifyDaydreamRemote(page, common) {
+  const decoded = await page.evaluate(async () => {
+    const { decodeDaydreamReport } = await import('/src/game/daydreamRemote.js');
+    const encoded = '5893FE27EB00EFFF041000B0000003FF51FBBF1F';
+    const storage = Uint8Array.from((`00${encoded}00`).match(/../g), (byte) => Number.parseInt(byte, 16));
+    return {
+      packet: decodeDaydreamReport(new DataView(storage.buffer, 1, 20)),
+      invalid: decodeDaydreamReport(new DataView(storage.buffer)),
+    };
+  });
+  assert.equal(decoded.invalid, null);
+  const { packet } = decoded;
+  assert.equal(packet.timestamp, 177);
+  assert.equal(packet.sequence, 4);
+  assert.deepEqual(packet.orientation.map((value) => Math.round(value * 4095 / (2 * Math.PI))), [-15, 2027, 29]);
+  assert.deepEqual(packet.accelerationRaw, [-4, 520, 11]);
+  assert.deepEqual(packet.gyroscopeRaw, [0, 0, -6]);
+  assert.deepEqual(packet.touch, [143, 221]);
+  assert.deepEqual([packet.click, packet.home, packet.app, packet.volumeDown, packet.volumeUp], Array(5).fill(true));
+
+  await open(page, `${common}&state=playing`);
+  const feed = (packetOptions, seconds = 0) => page.evaluate(([bytes, dt]) => {
+    window.__vrDebug.feedDaydreamReport(bytes);
+    window.__vrDebug.step(dt);
+    return window.__vrDebug.getSnapshot();
+  }, [daydreamPacket(packetOptions), seconds]);
+
+  const centered = await feed({}, 0.8);
+  assert.equal(centered.remote.visible, true);
+  assert.equal(centered.score, 0, 'Le laser seul ne doit pas compter comme un tir');
+  const direction = centered.targetPositions[0].map((component, axis) => component - centered.remote.origin[axis]);
+  const magnitude = Math.hypot(...direction);
+  const angle = Math.acos(-direction[2] / magnitude);
+  const axisLength = Math.hypot(direction[0], direction[1]);
+  const aim = [angle * direction[1] / axisLength, -angle * direction[0] / axisLength, 0];
+  assert.equal((await feed({ orientation: aim })).remote.hit, true);
+  await capture(page, '07-daydream-remote.png');
+  assert.equal((await feed({ orientation: aim, buttons: 1 })).score, 1);
+  assert.equal((await feed({ orientation: aim, buttons: 1 })).score, 1, 'Un clic maintenu ne peut tirer deux fois');
+  const offTarget = await feed({ orientation: [0, 0.7, 0] });
+  assert(Math.abs(offTarget.remote.forward[0]) > 0.6);
+  const missed = await feed({ orientation: [0, 0.7, 0], buttons: 1 });
+  assert.equal(missed.score, 1, 'Tirer dans le vide ne rapporte pas de point');
+
+  await page.evaluate(() => window.__vrDebug.setCameraPose(-30, 0));
+  const home = await feed({ orientation: [0, 0.7, 0], buttons: 2 });
+  assert(Math.abs(home.remote.forward[0] - 0.5) < 0.01, 'Home doit suivre le cap du casque');
+  await page.evaluate(() => {
+    const debug = window.__vrDebug;
+    debug.disconnectDaydream();
+    debug.aimAtTarget(1);
+    debug.step(0.6);
+  });
+  const fallback = await frames(page);
+  assert.equal(fallback.remote.visible, false);
+  assert.equal(fallback.score, 2, 'Le regard doit reprendre après déconnexion');
+}
+
 let browser;
 try {
   await mkdir(output, { recursive: true });
@@ -225,8 +296,53 @@ try {
   verifyFrontSector(rearReplay.targetPositions);
   assert.equal(rearReplay.targetPositions[0][0], 0, 'La relance doit conserver le cap initial');
   await verifyAudio(page);
+  await verifyDaydreamRemote(page, common);
 
+  await page.addInitScript(() => {
+    const characteristic = new EventTarget();
+    const device = new EventTarget();
+    const trace = {};
+    characteristic.startNotifications = async () => { trace.notifications = true; };
+    device.gatt = {
+      async connect() { return this; },
+      async getPrimaryService(uuid) {
+        trace.service = uuid;
+        return {
+          async getCharacteristic(uuid) {
+            trace.characteristic = uuid;
+            return characteristic;
+          },
+        };
+      },
+      disconnect() {},
+    };
+    Object.defineProperty(navigator, 'bluetooth', {
+      value: {
+        async requestDevice(options) {
+          trace.request = options;
+          return device;
+        },
+      },
+    });
+    window.testDaydreamGatt = {
+      trace,
+      notify(buttons = 0) {
+        characteristic.value = new DataView(new ArrayBuffer(20));
+        characteristic.value.setUint8(18, buttons);
+        characteristic.dispatchEvent(new Event('characteristicvaluechanged'));
+      },
+      disconnect() { device.dispatchEvent(new Event('gattserverdisconnected')); },
+    };
+  });
   await open(page, 'xr=mock&seed=42&freeze=1');
+  await page.getByRole('button', { name: 'Connecter la télécommande', exact: true }).click();
+  await page.getByRole('button', { name: 'Déconnecter la télécommande', exact: true }).waitFor();
+  const { request, service, characteristic, notifications } = await page.evaluate(() => window.testDaydreamGatt.trace);
+  assert.equal(service, '0000fe55-0000-1000-8000-00805f9b34fb');
+  assert.equal(characteristic, '00000001-1000-1000-8000-00805f9b34fb');
+  assert(request.optionalServices.includes(service) && notifications);
+  assert.equal((await frames(page)).remote.stream, 'waiting');
+
   await page.getByRole('button', { name: 'Entrer en VR' }).click();
   await page.waitForFunction(() => {
     const { isPresenting, xrViews } = window.__vrDebug.getSnapshot();
@@ -234,6 +350,35 @@ try {
   });
   const stereo = await capture(page, '06-iwer-xr.png');
   assert.deepEqual(stereo.xrViews.map(({ eye }) => eye), ['left', 'right']);
+  const remoteXr = await page.evaluate(() => {
+    const debug = window.__vrDebug;
+    window.testDaydreamGatt.notify();
+    debug.step(0);
+    return debug.getSnapshot().remote;
+  });
+  assert.equal(remoteXr.status, 'connected');
+  assert.equal(remoteXr.stream, 'streaming');
+  assert.equal(remoteXr.notificationCount, 1);
+  assert.equal(remoteXr.lastNotificationSize, 20);
+  assert.equal(remoteXr.visible, true);
+  assert.equal(remoteXr.hit, true, 'Le rayon doit atteindre la sphère JOUER dans la session XR');
+  const remoteStart = await page.evaluate(() => {
+    const debug = window.__vrDebug;
+    window.testDaydreamGatt.notify(1);
+    debug.step(0);
+    return debug.getSnapshot().state;
+  });
+  assert.equal(remoteStart, 'PLAYING');
+  await page.waitForFunction(() => window.__vrDebug.getSnapshot().remote.stream === 'silent');
+  const staleRemote = await page.evaluate(() => {
+    const debug = window.__vrDebug;
+    debug.step(0);
+    return debug.getSnapshot().remote;
+  });
+  assert.equal(staleRemote.visible, false, 'Le laser doit disparaître si les notifications cessent');
+  await page.evaluate(() => window.testDaydreamGatt.disconnect());
+  assert.equal((await frames(page)).remote.visible, false);
+  assert.equal((await frames(page)).remote.status, 'disconnected');
   await page.evaluate(() => window.__vrDebug.endSession());
   await page.waitForFunction(() => !window.__vrDebug.getSnapshot().isPresenting);
   await page.close();
@@ -254,7 +399,7 @@ try {
   assert.equal(await production.evaluate(() => typeof window.__vrDebug), 'undefined');
   assert.deepEqual(external, [], 'Requêtes externes dans le build');
   assert.deepEqual(errors, [], 'Erreurs dans le navigateur');
-  console.log('Transitions, secteur avant, effets sonores, stéréo IWER et build statique vérifiés.');
+  console.log('Transitions, secteur avant, sons, télécommande Daydream simulée, stéréo IWER et build statique vérifiés.');
 } finally {
   try {
     await browser?.close();

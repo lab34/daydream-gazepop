@@ -14,6 +14,18 @@ Tap **Tester le son** (Test sound) before putting on the headset to check the ph
 
 If you connect the Pixel after starting the server, double-click the launcher again. To stop a server started by the launcher, press **Ctrl+C** in its Terminal window.
 
+## Optional Daydream controller
+
+On the start screen in Chrome, wake the controller and tap **Connecter la télécommande** (Connect controller). Select **Daydream controller** in Chrome’s Bluetooth picker, then tap **Entrer en VR**. Start from the game’s picker. Chrome or Android can still ask for Bluetooth permission or confirmation.
+
+- Aim the laser and click the touchpad to select **JOUER**, pop a target or select **REJOUER**.
+- Look and point in the same direction, then press **Home** to align the laser’s heading with the headset.
+- Gaze selection resumes whenever the controller disconnects or stops sending usable reports.
+
+If Chrome establishes the link but the game stays on **aucun mouvement reçu** (no movement received), try bonding the controller once in the Pixel's Bluetooth settings. On the tested Pixel 3, Chrome started receiving reports after this step. Return to the game and select the controller again in Chrome. The **Télécommande prête** message confirms that the game is receiving usable reports.
+
+The game subscribes to the controller’s GATT notifications through Web Bluetooth. Other apps connected to the controller, firmware behaviour and browser permissions can affect discovery or streaming. Orientation gives rotation in three axes. The laser starts at an estimated hand position. [Web Bluetooth in Chrome](https://developer.chrome.com/docs/capabilities/bluetooth) · [Daydream controller protocol](https://github.com/krnelpan1c/Daydream-Controller-SteamVR/blob/main/Daydream_Controller_Protocol_Report.txt)
+
 ## How it works
 
 The Mac serves the game on its loopback interface. **ADB reverse** connects port 5173 on the Pixel to port 5173 on the Mac over Wi-Fi or USB.
@@ -38,7 +50,7 @@ npm ci                          # Install dependencies
 npm run dev                     # Start Vite with live reload
 npm run build                   # Build the static site in dist/
 npx playwright install chromium # Install the test browser
-npm run verify                  # Build, test and save six PNGs to artifacts/
+npm run verify                  # Build, test and save seven PNGs to artifacts/
 ```
 
 To open Chrome or take a capture over Wi-Fi, replace `WIFI_SERIAL` with the Wi-Fi device identifier in the first column of `adb devices -l`. Keep the Mac server running.
@@ -49,5 +61,7 @@ ANDROID_SERIAL=WIFI_SERIAL npm run capture:pixel
 ```
 
 The capture is saved to `artifacts/pixel-vr.png`. For USB, omit the `ANDROID_SERIAL=WIFI_SERIAL` prefix. To start the Mac server without opening Chrome on the Pixel, run `./Lancer\ Gaze\ Pop.command --server-only` from Terminal.
+
+In development mode, `window.__vrDebug.feedDaydreamReport(bytes)` injects a 20-byte report through the decoder. `disconnectDaydream()` clears the simulation. The verification script also runs a simulated GATT connection inside IWER.
 
 [Game specification (French)](spec.md) · [Feasibility study and test results (French)](plan-implementation.md)

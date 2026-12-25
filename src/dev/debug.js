@@ -1,5 +1,5 @@
 export function installDebug(app, parameters) {
-  const { renderer, mock, game, gaze, head, setAngles, readPose, draw,
+  const { renderer, mock, game, gaze, remote, head, setAngles, readPose, draw,
     getFrameInfo, startFrameSample, getFrameSample } = app;
   const initialState = parameters.get('state');
   if (['idle', 'playing', 'gameover'].includes(initialState)) {
@@ -18,6 +18,10 @@ export function installDebug(app, parameters) {
         Math.atan2(direction.y, Math.hypot(direction.x, direction.z)) * degrees,
       );
     },
+    feedDaydreamReport(bytes) {
+      remote.simulate(new DataView(Uint8Array.from(bytes).buffer));
+    },
+    disconnectDaydream() { remote.stopSimulation(); },
     setState(state) {
       game.setState(state, Math.atan2(-head.forward.x, -head.forward.z));
     },
@@ -40,6 +44,7 @@ export function installDebug(app, parameters) {
       return {
         state: game.state, score: game.score, timeLeft: game.timeLeft, gazeProgress: gaze.progress,
         targetCount: targetPositions.length, targetPositions, isPresenting: renderer.xr.isPresenting,
+        remote: remote.snapshot(),
         ...getFrameInfo(),
       };
     },
