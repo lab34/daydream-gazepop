@@ -18,17 +18,17 @@ Un jeu de tir au regard strictement **3DoF** conçu pour rester trivial à coder
 
 * **Caméra** : tête centrée à `(0, 1.6, 0)` dans la scène. En VR, utiliser un espace de référence `local` et orienter la tête avec la pose WebXR, en conservant les projections et l'écart des yeux fournis par Chrome. Aligner l’avant de la scène à la première pose orientée près de l’horizon. En diagnostic, piloter la caméra avec yaw/pitch en ordre `'YXZ'`.
 * **Décor minimaliste** : fond sobre dégradé ou uni sombre (ex. `#0f172a`), sol mat avec grille spatiale procédurale (`GridHelper` ou texture canvas), 1 `HemisphereLight` + 1 `DirectionalLight`. **Aucune ombre dynamique ni post-traitement.**
-* **Cibles** : **5 cibles** simultanées (`IcosahedronGeometry` low-poly, rayon `0,45 m`, `MeshLambertMaterial` aux couleurs contrastées) réparties autour du joueur (azimut sur `360°`, élévation de `0°` à `+30°`, distance `4,0 m` à `6,0 m`, sans chevauchement angulaire). Une cible est visible droit devant au début de la manche. Les nouvelles positions restent distinctes et hors de l’axe immédiat du regard. Légère oscillation verticale sinusoïdale.
+* **Cibles** : **5 cibles** simultanées (`IcosahedronGeometry` low-poly, rayon `0,45 m`, `MeshLambertMaterial` aux couleurs contrastées) réparties dans le secteur avant (azimut de `-69°` à `+69°` par rapport au cap initial, élévation nominale de `0°` à `+30°`, distance `4,0 m` à `6,0 m`, sans chevauchement angulaire). Le cap du secteur reste fixe aux réapparitions et aux relances. Une cible est visible droit devant au début de la manche. Les nouvelles positions restent distinctes et hors de l’axe immédiat du regard. Légère oscillation verticale sinusoïdale.
 * **Interaction unique (regard / *gaze*)** :
   * Un réticule central (point + anneau de progression `RingGeometry`) est ancré devant la tête au centre des deux yeux. Ajuster sa profondeur pour limiter l’écart de mise au point avec les cibles.
   * Un `Raycaster` part du centre de la tête, avec la pose de la frame courante. Utiliser le même rayon en diagnostic et en VR.
-  * Maintenir le regard sur une cible pendant **`0,6 s`** remplit l'anneau de `0 %` à `100 %`, puis détruit la cible : `+1` point, éclatement de 8–10 petits cubes recyclés, bip court synthétisé via Web Audio API, réapparition immédiate d'une nouvelle cible ailleurs.
+  * Maintenir le regard sur une cible pendant **`0,6 s`** remplit l'anneau de `0 %` à `100 %`, puis détruit la cible : `+1` point, éclatement de 8–10 petits cubes recyclés, éclatement sonore synthétisé via Web Audio API, réapparition immédiate d'une nouvelle cible ailleurs.
   * Quitter la cible ou perdre la pose avant `0,6 s` réinitialise l’anneau. Suspendre la simulation si la page ou la session est masquée.
 * **Machine à états (3 états)** :
   * `IDLE` : titre `GAZE POP` en `CanvasTexture` + cible sphérique « JOUER » devant le joueur (`z = -4 m`, `y = 1.15 m`) pour laisser le temps d’insérer le téléphone activable par `0,6 s` de regard.
   * `PLAYING` : manche de **`30 s`**. HUD flottant minimaliste en `CanvasTexture` (score + temps restant) placé face au joueur (`z = -5 m`, `y = 2.6 m`). Le HUD sert de repère fixe et se consulte en regardant de nouveau vers l’avant. Aucun HUD en DOM HTML pendant la session VR.
-  * `GAME_OVER` : panneau final avec le score + cible « REJOUER » déclenchable au regard. Orienter cet ensemble vers le joueur à la fin de la manche, puis le fixer dans la scène.
-* **Audio** : synthèse pure Web Audio API (oscillateur court pour le *pop* et la fin de manche), débloquée lors du geste utilisateur qui lance `Enter VR` (avec repli silencieux si bloqué en headless).
+  * `GAME_OVER` : panneau final avec le score + cible « REJOUER » déclenchable au regard. Orienter cet ensemble vers le joueur à la fin de la manche, dans la limite du secteur avant, puis le fixer dans la scène.
+* **Audio** : effets brefs au début de manche, à l’éclatement et à la fin. Synthèse Web Audio API avec balayage de fréquence et bruit filtré pour le *pop*. Le toucher sur le bouton VR ou le clic sur le mode écran débloque la lecture.
 * **Contraintes matérielles Pixel 3 / Daydream View** :
   * Cible : **environ 60 images/s** en jeu, à mesurer sur le Pixel 3 pendant cinq minutes.
   * Plafonner le ratio de pixels en mode fenêtre. En VR, commencer à la résolution de Chrome et ajuster au besoin avec `renderer.xr.setFramebufferScaleFactor()` avant l’ouverture de la session.
@@ -90,7 +90,7 @@ daydream-game1/
 │   │   ├── gameState.js      # États IDLE/PLAYING/GAME_OVER, spawn cibles, score, timer, particules
 │   │   ├── gaze.js           # Réticule, anneau de progression, raycast 3DoF
 │   │   ├── hud.js            # Panneaux CanvasTexture (titre, score, chronomètre, fin)
-│   │   └── audio.js          # Bip/pop synthétisé Web Audio API
+│   │   └── audio.js          # Effets sonores synthétisés avec Web Audio API
 │   └── dev/
 │       ├── debug.js          # Paramètres URL et API window.__vrDebug (dev uniquement)
 │       └── iwerSetup.js      # Emulation WebXR via iwer (?xr=mock en dev uniquement)
@@ -141,7 +141,7 @@ En mode développement (`import.meta.env.DEV`), l'application doit lire les para
 4. Génère **6 captures reproductibles** dans `artifacts/` (en attendant au moins 2 frames rendues avant chaque capture) :
    * `01-idle-front.png` (`?dev=1&state=idle&seed=42&freeze=1`, yaw `0°`, pitch `0°`) ;
    * `02-playing-front.png` (`?dev=1&state=playing&seed=42&freeze=1`, yaw `0°`, pitch `5°`) ;
-   * `03-playing-right90.png` (idem avec `yaw=-90`) ;
+   * `03-playing-right60.png` (idem avec `yaw=-60`) ;
    * `04-playing-gaze-half.png` (`aimAtTarget(0)` puis `step(0.3)` → anneau de progression visible à ~50 % sur la cible) ;
    * `05-gameover.png` (après `popTarget(0)` puis passage à `GAME_OVER`, score `>= 1`) ;
    * `06-iwer-xr.png` (`?xr=mock&seed=42`, clic sur le bouton `Enter VR`, assertions `isPresenting === true` et deux vues de dimensions positives avec `xrDevice.stereoEnabled = true`, puis capture et fermeture propre de session).

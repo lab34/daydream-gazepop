@@ -19,6 +19,7 @@ const { VRButton } = await import('three/addons/webxr/VRButton.js');
 const container = document.getElementById('game');
 const controls = document.getElementById('controls');
 const desktopButton = document.getElementById('desktop');
+const soundCheck = document.getElementById('sound-check');
 const status = document.getElementById('status');
 const { renderer, scene, camera, rig, resize } = createScene(container);
 const { xr } = renderer;
@@ -92,6 +93,11 @@ desktopButton.addEventListener('click', () => {
   desktopButton.hidden = true;
   game.setState('PLAYING');
   status.textContent = 'Glissez ou utilisez les flèches pour viser';
+});
+
+soundCheck.addEventListener('click', () => {
+  audio.unlock();
+  audio.play('start');
 });
 
 if (!diagnostic) {

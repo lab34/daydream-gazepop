@@ -90,6 +90,53 @@ async function open(page, query) {
   return frames(page);
 }
 
+function verifyFrontSector(positions) {
+  assert.equal(positions.length, 5);
+  const targets = positions.map(([x, y, z]) => {
+    const height = y - 1.6;
+    const distance = Math.hypot(x, height, z);
+    const azimuth = Math.abs(Math.atan2(x, -z) * 180 / Math.PI);
+    assert(azimuth <= 69.000001 && z < -0.45, 'Une cible sort du secteur avant');
+    return { direction: [x / distance, height / distance, z / distance], radius: Math.asin(0.45 / distance) };
+  });
+  targets.forEach((target, index) => {
+    for (const other of targets.slice(index + 1)) {
+      const dot = target.direction.reduce((sum, axis, k) => sum + axis * other.direction[k], 0);
+      assert(Math.acos(dot) > target.radius + other.radius, 'Deux cibles se chevauchent');
+    }
+  });
+}
+
+async function verifyAudio(page) {
+  const cues = await page.evaluate(async () => {
+    const { createAudio } = await import('/src/game/audio.js');
+    const offline = [];
+    window.AudioContext = function () {
+      const context = new OfflineAudioContext(1, 22050, 44100);
+      context.resume = () => Promise.resolve();
+      offline.push(context);
+      return context;
+    };
+    return Promise.all(['start', 'pop', 'end'].map(async (cue) => {
+      const audio = createAudio();
+      audio.unlock();
+      audio.play(cue);
+      const samples = (await offline.at(-1).startRendering()).getChannelData(0);
+      let peak = 0;
+      let lastSound = 0;
+      samples.forEach((sample, index) => {
+        peak = Math.max(peak, Math.abs(sample));
+        if (Math.abs(sample) > 0.001) lastSound = index;
+      });
+      return { cue, peak, duration: lastSound / 44100 };
+    }));
+  });
+  for (const { cue, peak, duration } of cues) {
+    assert(peak > 0.2 && peak < 0.65 && duration > 0.12 && duration < 0.45, `Effet audio invalide : ${cue}`);
+  }
+  assert(cues[1].duration < cues[0].duration && cues[0].duration < cues[2].duration);
+}
+
 let browser;
 try {
   await mkdir(output, { recursive: true });
@@ -112,11 +159,11 @@ try {
 
   await open(page, `${common}&state=playing&pitch=5`);
   const front = await capture(page, '02-playing-front.png');
-  assert.equal(front.targetCount, 5);
+  verifyFrontSector(front.targetPositions);
   assert.equal(front.timeLeft, 30);
 
-  await open(page, `${common}&state=playing&yaw=-90&pitch=5`);
-  const right = await capture(page, '03-playing-right90.png');
+  await open(page, `${common}&state=playing&yaw=-60&pitch=5`);
+  const right = await capture(page, '03-playing-right60.png');
   assert.deepEqual(right.targetPositions, front.targetPositions);
 
   await page.evaluate(() => {
@@ -154,6 +201,31 @@ try {
   assert.equal(replay.state, 'PLAYING');
   assert.equal(replay.score, 0);
 
+  const respawns = await page.evaluate(() => {
+    const debug = window.__vrDebug;
+    return Array.from({ length: 240 }, (_, index) => {
+      const target = index % 5;
+      debug.aimAtTarget(target);
+      debug.step(0.016);
+      debug.popTarget(target);
+      return debug.getSnapshot().targetPositions;
+    });
+  });
+  respawns.forEach(verifyFrontSector);
+  await page.evaluate(() => {
+    const debug = window.__vrDebug;
+    debug.setCameraPose(-150, 0);
+    debug.step(debug.getSnapshot().timeLeft);
+    debug.aimAtTarget(0);
+    debug.step(0.6);
+  });
+  const rearReplay = await frames(page);
+  assert.equal(rearReplay.state, 'PLAYING');
+  assert.equal(rearReplay.score, 0);
+  verifyFrontSector(rearReplay.targetPositions);
+  assert.equal(rearReplay.targetPositions[0][0], 0, 'La relance doit conserver le cap initial');
+  await verifyAudio(page);
+
   await open(page, 'xr=mock&seed=42&freeze=1');
   await page.getByRole('button', { name: 'Entrer en VR' }).click();
   await page.waitForFunction(() => {
@@ -176,12 +248,13 @@ try {
   });
   await production.goto(`${preview}/?dev=1&xr=mock`);
   await production.locator('canvas').waitFor();
+  await production.getByRole('button', { name: 'Tester le son' }).click();
   await production.getByRole('button', { name: 'Jouer à l’écran' }).click();
   await production.waitForFunction(() => document.getElementById('desktop').hidden);
   assert.equal(await production.evaluate(() => typeof window.__vrDebug), 'undefined');
   assert.deepEqual(external, [], 'Requêtes externes dans le build');
   assert.deepEqual(errors, [], 'Erreurs dans le navigateur');
-  console.log('Transitions, stéréo IWER et build statique vérifiés.');
+  console.log('Transitions, secteur avant, effets sonores, stéréo IWER et build statique vérifiés.');
 } finally {
   try {
     await browser?.close();

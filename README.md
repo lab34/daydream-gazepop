@@ -1,49 +1,53 @@
 # Gaze Pop
 
-Gaze Pop est un mini-jeu de réalité virtuelle pour le Pixel 3 et le Google Daydream View 2017. Maintiens le regard sur une cible pendant 0,6 seconde pour la faire éclater. Une manche dure 30 secondes et se joue sans télécommande.
+Gaze Pop is a short VR target game for the Pixel 3 and the 2017 Google Daydream View. Hold your gaze on a target for 0.6 seconds to pop it. Rounds last 30 seconds, and all targets stay within the front sector. You can play without a controller.
 
-## Jouer
+![Gaze Pop on desktop with three visible targets, the gaze progress ring, score and timer](docs/gaze-pop.png)
 
-1. Dans le Finder, double-clique sur [Lancer Gaze Pop.command](<Lancer Gaze Pop.command>). Laisse la fenêtre Terminal ouverte pendant la partie. Le lanceur compile le jeu et démarre le serveur. Si Gaze Pop tourne déjà, il réutilise le serveur actif.
-2. Si le Pixel 3 est connecté en ADB, le lanceur ouvre le jeu dans Chrome. Il privilégie le Wi-Fi et peut aussi utiliser l’USB. La page est aussi accessible sur le Mac à l’adresse `http://127.0.0.1:5173/` avec **Jouer à l’écran**.
-3. Sur le Pixel, touche **Entrer en VR** et autorise Chrome si nécessaire. Tiens le téléphone devant toi en paysage, comme il sera dans le casque, puis insère-le. Vise la sphère **JOUER**.
+## Play
 
-Si tu connectes le Pixel après avoir lancé le serveur, double-clique de nouveau sur le lanceur. Pour arrêter un serveur démarré par le lanceur, appuie sur **Ctrl+C** dans sa fenêtre Terminal.
+1. In Finder, double-click [Lancer Gaze Pop.command](<Lancer Gaze Pop.command>). The launcher builds and serves the game, or reuses the running Gaze Pop server. Keep the Terminal window open while you play.
+2. When the Pixel 3 is connected through ADB, the launcher opens the game in Chrome on the phone. It prefers Wi-Fi and also works over USB. To play on the Mac, open `http://127.0.0.1:5173/` and click **Jouer à l’écran** (Play on screen).
+3. On the Pixel, tap **Entrer en VR** (Enter VR) and grant Chrome permission if prompted. Hold the phone in landscape at eye level, facing straight ahead, then insert it in the viewer. Look at the **JOUER** (Play) sphere to start.
 
-## Comment ça fonctionne
+Tap **Tester le son** (Test sound) before putting on the headset to check the phone’s media volume.
 
-Le Mac sert les fichiers du jeu sur `127.0.0.1:5173`. Le serveur écoute sur la boucle locale du Mac. **ADB reverse** crée un tunnel qui relie le port 5173 du Pixel au port 5173 du Mac, via le Wi-Fi ou l’USB.
+If you connect the Pixel after starting the server, double-click the launcher again. To stop a server started by the launcher, press **Ctrl+C** in its Terminal window.
+
+## How it works
+
+The Mac serves the game on its loopback interface. **ADB reverse** connects port 5173 on the Pixel to port 5173 on the Mac over Wi-Fi or USB.
 
 ```text
-Chrome sur le Pixel          Tunnel ADB Wi-Fi ou USB          Serveur sur le Mac
+Chrome on the Pixel             ADB via Wi-Fi or USB            Mac server
 http://localhost:5173/  ────────────────────────────────►  http://127.0.0.1:5173/
 ```
 
-Chrome ouvre donc `http://localhost:5173/` sur le Pixel. Cette adresse locale permet à WebXR de fonctionner en HTTP. Ensuite, Chrome exécute le jeu et rend les deux yeux sur le Pixel grâce à Cardboard. Le Daydream View sert de viseur optique. [Démarrage d’une session WebXR](https://developer.mozilla.org/en-US/docs/Web/API/WebXR_Device_API/Startup_and_shutdown) · [Intégration Cardboard dans Chromium](https://chromium.googlesource.com/chromium/src/+/main/device/vr/README.md)
+Chrome treats `localhost` as a secure context, so WebXR can run over HTTP for this setup. Chrome runs the game and renders both eyes on the Pixel using Cardboard. The Daydream View provides the optics. [Starting WebXR sessions](https://developer.mozilla.org/en-US/docs/Web/API/WebXR_Device_API/Startup_and_shutdown) · [Cardboard in Chromium](https://chromium.googlesource.com/chromium/src/+/main/device/vr/README.md)
 
-## Prérequis et reconnexion
+## Requirements and reconnection
 
-- **Mac** — Node.js et npm. Le projet a été vérifié avec Node 26.15.1. Le lanceur installe les dépendances depuis le lockfile avec `npm ci` si Vite manque.
-- **Pixel en USB** — ADB sur le Mac (`brew install --cask android-platform-tools` si nécessaire), débogage USB actif sur le Pixel et autorisation donnée au Mac.
-- **Pixel en Wi-Fi** — Le Pixel 3 et le Mac doivent être appairés et joignables sur le même réseau. Active le **Débogage sans fil** dans les options développeur du Pixel. `adb devices -l` doit afficher une ligne Wi-Fi à l’état `device`. Si l’association disparaît, utilise **Associer l’appareil avec un code d’association** sur le Pixel et `adb pair ADRESSE:PORT` sur le Mac. [Guide ADB Wi-Fi](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi)
+- **Mac** — Node.js and npm. The project was tested with Node 26.15.1. The launcher installs dependencies from the lockfile with `npm ci` if Vite is missing.
+- **Pixel over USB** — Install ADB on the Mac with `brew install --cask android-platform-tools` if needed. Enable USB debugging on the Pixel and authorize the Mac when prompted.
+- **Pixel over Wi-Fi** — Connect both devices to the same network and enable **Wireless debugging** in the Pixel's developer options. If the Mac is not paired yet, choose **Pair device with pairing code** on the Pixel and run `adb pair ADDRESS:PORT` on the Mac. Check that the Wi-Fi entry in `adb devices -l` shows `device`. [Android wireless debugging guide](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi)
 
-## Développement
-
-```bash
-npm ci                          # Installer les dépendances
-npm run dev                     # Serveur Vite avec rechargement pendant les modifications
-npm run build                   # Construire le site statique dans dist/
-npx playwright install chromium # Installer le navigateur des tests
-npm run verify                  # Compiler et tester, puis générer les six PNG dans artifacts/
-```
-
-Pour ouvrir Chrome ou prendre une capture avec un Pixel en Wi-Fi, remplace `SERIE_WIFI` par l’identifiant Wi-Fi indiqué dans la première colonne de `adb devices -l` et garde le serveur en route.
+## Development
 
 ```bash
-ANDROID_SERIAL=SERIE_WIFI npm run capture:pixel -- --open
-ANDROID_SERIAL=SERIE_WIFI npm run capture:pixel
+npm ci                          # Install dependencies
+npm run dev                     # Start Vite with live reload
+npm run build                   # Build the static site in dist/
+npx playwright install chromium # Install the test browser
+npm run verify                  # Build, test and save six PNGs to artifacts/
 ```
 
-La capture est écrite dans `artifacts/pixel-vr.png`. En USB, tu peux retirer le préfixe `ANDROID_SERIAL=SERIE_WIFI`. Le lanceur accepte aussi `--server-only` depuis le Terminal pour démarrer le serveur sans ouvrir Chrome sur le Pixel.
+To open Chrome or take a capture over Wi-Fi, replace `WIFI_SERIAL` with the Wi-Fi device identifier in the first column of `adb devices -l`. Keep the Mac server running.
 
-[Spécification du jeu](spec.md) · [Faisabilité et résultats des essais](plan-implementation.md)
+```bash
+ANDROID_SERIAL=WIFI_SERIAL npm run capture:pixel -- --open
+ANDROID_SERIAL=WIFI_SERIAL npm run capture:pixel
+```
+
+The capture is saved to `artifacts/pixel-vr.png`. For USB, omit the `ANDROID_SERIAL=WIFI_SERIAL` prefix. To start the Mac server without opening Chrome on the Pixel, run `./Lancer\ Gaze\ Pop.command --server-only` from Terminal.
+
+[Game specification (French)](spec.md) · [Feasibility study and test results (French)](plan-implementation.md)
