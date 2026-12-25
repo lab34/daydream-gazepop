@@ -1,0 +1,11 @@
+node_modules/
+dist/
+artifacts/
+.DS_Store
+.env
+.env.*
+.npmrc
+.android/
+adbkey*
+*.pem
+*.key
